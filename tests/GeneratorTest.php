@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OpenAPITools\Tests\Generator;
 
+use Closure;
 use OpenAPITools\Configuration\Configuration;
 use OpenAPITools\Configuration\Gathering;
 use OpenAPITools\Configuration\Package;
@@ -25,7 +26,8 @@ use function class_exists;
 use function copy;
 use function file_get_contents;
 use function file_put_contents;
-use function filemtime;
+use function fileperms;
+use function glob;
 use function hash;
 use function md5;
 use function mkdir;
@@ -33,7 +35,13 @@ use function preg_match;
 use function restore_error_handler;
 use function set_error_handler;
 use function str_replace;
+use function sys_get_temp_dir;
+use function umask;
+use function uniqid;
+use function unlink;
 
+use const DIRECTORY_SEPARATOR;
+use const FILE_APPEND;
 use const PHP_EOL;
 
 final class GeneratorTest extends TestCase
@@ -53,6 +61,7 @@ final class GeneratorTest extends TestCase
 
         $path = $location . 'generated/' . $relativePath;
         self::assertFileExists($path);
+        self::assertSame(md5((string) file_get_contents($path)), $this->state($location)->generatedFiles->get($path)->hash);
 
         if ($checkContent) {
             self::assertSame($expectedContent, (string) file_get_contents($path));
@@ -105,6 +114,47 @@ final class GeneratorTest extends TestCase
             '',
             false,
         ];
+
+        yield 'fqcn wrapped in namespace separators' => [
+            new File(
+                'src',
+                '\\' . self::FIXTURE_NAMESPACE . '\\Wrapped\\',
+                '<?php declare(strict_types=1); namespace OpenAPITools\\Tests\\Generator\\Fixture; final class Wrapped {}',
+                File::DO_NOT_LOAD_ON_WRITE,
+            ),
+            'src/OpenAPITools/Tests/Generator/Fixture/Wrapped.php',
+            false,
+            '',
+            false,
+        ];
+    }
+
+    #[Test]
+    public function generateWritesEveryFile(): void
+    {
+        $location = $this->location();
+        $this->generate($location, [
+            new File('', 'first.json', '{}', File::DO_NOT_LOAD_ON_WRITE),
+            new File('', 'second.json', '{}', File::DO_NOT_LOAD_ON_WRITE),
+        ]);
+
+        self::assertFileExists($location . 'generated/first.json');
+        self::assertFileExists($location . 'generated/second.json');
+    }
+
+    #[Test]
+    public function generateCreatesMissingDirectories(): void
+    {
+        $location = $this->location();
+        $umask    = umask(0);
+
+        try {
+            $this->generate($location, [new File('src', 'Nested\\Example', '{}', File::DO_NOT_LOAD_ON_WRITE)]);
+        } finally {
+            umask($umask);
+        }
+
+        self::assertSame(0744, (int) fileperms($location . 'generated/src/Nested') & 0777);
     }
 
     #[Test]
@@ -120,8 +170,7 @@ final class GeneratorTest extends TestCase
 
         $this->generate($location, [], [$fileName]);
 
-        $state = State::deserialize((string) file_get_contents($location . 'generated/' . self::STATE_FILE));
-        self::assertSame($expectedHash, $state->additionalFiles->get($fileName)->hash);
+        self::assertSame($expectedHash, $this->state($location)->additionalFiles->get($fileName)->hash);
     }
 
     /** @return iterable<string, array{string, bool, string, string}> */
@@ -153,11 +202,34 @@ final class GeneratorTest extends TestCase
             [$this->package([])],
         ));
 
-        $state = State::deserialize((string) file_get_contents($location . 'generated/' . self::STATE_FILE));
         self::assertSame(
             hash('sha3-512', (string) file_get_contents($specPath)),
-            $state->specHash,
+            $this->state($location)->specHash,
         );
+    }
+
+    #[Test]
+    public function generateRemovesTemporarySpecFile(): void
+    {
+        $location = $this->location();
+        $marker   = uniqid('# temporary spec marker ', true);
+        file_put_contents($location . 'spec.yaml', PHP_EOL . $marker . PHP_EOL, FILE_APPEND);
+
+        $this->generate($location, []);
+
+        $files = glob(sys_get_temp_dir() . DIRECTORY_SEPARATOR . '*');
+        self::assertIsArray($files);
+
+        // Parallel test runs share the temporary directory, so their files can vanish during this scan
+        set_error_handler(static fn (): bool => true);
+
+        try {
+            foreach ($files as $file) {
+                self::assertStringNotContainsString($marker, (string) file_get_contents($file));
+            }
+        } finally {
+            restore_error_handler();
+        }
     }
 
     #[Test]
@@ -168,26 +240,39 @@ final class GeneratorTest extends TestCase
             new \OpenAPITools\Configuration\State(self::STATE_FILE),
             new Gathering('spec.yaml', null, new Gathering\Schemas(true, true)),
             [
-                $this->package([new File('', 'only.json', '{}', File::DO_NOT_LOAD_ON_WRITE)]),
                 new NonPackage(),
+                $this->package([new File('', 'only.json', '{}', File::DO_NOT_LOAD_ON_WRITE)]),
             ],
         ), $location);
 
         self::assertFileExists($location . 'generated/only.json');
     }
 
+    /** @param Closure(string): mixed $tamper */
     #[Test]
-    public function generateSkipsUnchangedFiles(): void
+    #[DataProvider('regenerationProvider')]
+    public function generateWritesChangedAndMissingFiles(string $contents, Closure $tamper, string $expectedContents): void
     {
         $location = $this->location();
-        $files    = [new File('', 'README.md', '# Example', File::DO_NOT_LOAD_ON_WRITE)];
+        $path     = $location . 'generated/README.md';
 
-        $this->generate($location, $files);
-        $mtime = filemtime($location . 'generated/README.md');
-        self::assertIsInt($mtime);
+        $this->generate($location, [new File('', 'README.md', '# Example', File::DO_NOT_LOAD_ON_WRITE)]);
+        $tamper($path);
+        $this->generate($location, [new File('', 'README.md', $contents, File::DO_NOT_LOAD_ON_WRITE)]);
 
-        $this->generate($location, $files);
-        self::assertSame($mtime, filemtime($location . 'generated/README.md'));
+        self::assertSame($expectedContents, (string) file_get_contents($path));
+    }
+
+    /** @return iterable<string, array{string, Closure(string): mixed, string}> */
+    public static function regenerationProvider(): iterable
+    {
+        $edit = static fn (string $path): int|false => file_put_contents($path, 'edited');
+
+        yield 'unchanged contents leave the file on disk alone' => ['# Example', $edit, 'edited'];
+
+        yield 'changed contents overwrite the file' => ['# Changed', $edit, '# Changed' . PHP_EOL];
+
+        yield 'deleted file is written again' => ['# Example', unlink(...), '# Example' . PHP_EOL];
     }
 
     #[Test]
@@ -224,18 +309,23 @@ final class GeneratorTest extends TestCase
     }
 
     #[Test]
-    public function generateSkipsMissingStaleFiles(): void
+    public function generateRemovesStaleFilesAfterSkippingMissingOnes(): void
     {
-        $location = $this->location();
+        $location  = $this->location();
+        $missing   = $location . 'generated/missing-stale.json';
+        $staleFile = $location . 'generated/stale.json';
 
-        $this->saveState($location, static function (State $state) use ($location): void {
-            $state->generatedFiles->upsert($location . 'generated/missing-stale.json', md5('stale'));
+        $this->saveState($location, static function (State $state) use ($missing, $staleFile): void {
+            $state->generatedFiles->upsert($missing, md5('stale'));
+            $state->generatedFiles->upsert($staleFile, md5('stale'));
         });
+        file_put_contents($staleFile, 'stale');
 
         $this->generate($location, [new File('', 'keep.json', '{}', File::DO_NOT_LOAD_ON_WRITE)]);
 
-        self::assertFileExists($location . 'generated/keep.json');
-        self::assertFileDoesNotExist($location . 'generated/missing-stale.json');
+        self::assertFileDoesNotExist($staleFile);
+        self::assertFalse($this->state($location)->generatedFiles->has($missing));
+        self::assertFalse($this->state($location)->generatedFiles->has($staleFile));
     }
 
     #[Test]
@@ -249,26 +339,36 @@ final class GeneratorTest extends TestCase
 
         $this->generate($location, []);
 
-        $state = new StateManagement($location, $this->configuration([]))->load($this->package([]));
-        self::assertFalse($state->additionalFiles->has('composer.json'));
+        self::assertFalse($this->state($location)->additionalFiles->has('composer.json'));
     }
 
     #[Test]
-    public function generateThrowsWhenFqcnIsEmpty(): void
+    #[DataProvider('blankFqcnProvider')]
+    public function generateThrowsWhenFqcnIsBlank(string $fqcn): void
     {
         $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessageIsOrContains('Generated file FQCN must not be empty.');
+        $this->expectExceptionMessageIs('Generated file FQCN must not be empty.');
 
-        $this->generate($this->location(), [new File('', '', '{}', File::DO_NOT_LOAD_ON_WRITE)]);
+        $this->generate($this->location(), [new File('', $fqcn, '{}', File::DO_NOT_LOAD_ON_WRITE)]);
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function blankFqcnProvider(): iterable
+    {
+        yield 'empty' => [''];
+
+        yield 'whitespace' => [" \t\n"];
     }
 
     #[Test]
     public function generateThrowsWhenFilePathEscapesOutputDirectory(): void
     {
-        $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessageIsOrContains('File path escapes package output directory:');
+        $location = $this->location();
 
-        $this->generate($this->location(), [
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessageIs('File path escapes package output directory: ' . $location . 'outside');
+
+        $this->generate($location, [
             new File('..', 'outside', '{}', File::DO_NOT_LOAD_ON_WRITE),
         ]);
     }
@@ -289,7 +389,7 @@ final class GeneratorTest extends TestCase
 
         try {
             $this->expectException(RuntimeException::class);
-            $this->expectExceptionMessageIsOrContains('Could not read spec:');
+            $this->expectExceptionMessageIs('Could not read spec: file:///does-not-exist/spec.yaml');
 
             Generator::generate(
                 new Configuration(
@@ -394,6 +494,11 @@ final class GeneratorTest extends TestCase
         }
 
         return 'file://' . $path;
+    }
+
+    private function state(string $location): State
+    {
+        return State::deserialize((string) file_get_contents($location . 'generated/' . self::STATE_FILE));
     }
 
     private function saveState(string $location, callable $configure): void

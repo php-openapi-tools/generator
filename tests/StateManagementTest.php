@@ -14,9 +14,11 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use WyriHaximus\TestUtilities\TestCase;
 
+use function fileperms;
 use function md5;
 use function md5_file;
 use function time;
+use function umask;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -51,6 +53,21 @@ final class StateManagementTest extends TestCase
             State::serialize($state),
             State::serialize($stateManagement->load($package)),
         );
+    }
+
+    #[Test]
+    public function saveCreatesMissingDirectories(): void
+    {
+        $package = $this->package();
+        $umask   = umask(0);
+
+        try {
+            $this->stateManagement($package)->save($package, State::initialize());
+        } finally {
+            umask($umask);
+        }
+
+        self::assertSame(0744, (int) fileperms($this->getTmpDir() . $package->destination->root . DIRECTORY_SEPARATOR . 'etc') & 0777);
     }
 
     /** @return iterable<string, array{State}> */

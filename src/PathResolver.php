@@ -16,7 +16,6 @@ use function getcwd;
 use function implode;
 use function is_dir;
 use function is_string;
-use function ltrim;
 use function preg_match;
 use function realpath;
 use function rtrim;
@@ -45,10 +44,7 @@ final class PathResolver
         $location = str_replace('\\', DIRECTORY_SEPARATOR, $location);
 
         if (! self::isAbsolute($location)) {
-            $cwd      = getcwd();
-            $location = rtrim(str_replace('\\', DIRECTORY_SEPARATOR, $cwd), DIRECTORY_SEPARATOR)
-                . DIRECTORY_SEPARATOR
-                . ltrim($location, DIRECTORY_SEPARATOR);
+            $location = rtrim(getcwd(), DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . $location;
         }
 
         if (! is_dir($location)) {
@@ -95,7 +91,7 @@ final class PathResolver
      *
      * Two spellings of the same path compare unequal as strings, and the stale
      * file sweep compares them as strings. Left alone, a state written with one
-     * spelling makes the sweep delete the very files the run just wrote.
+     * spelling makes the sweep delete the files the current run wrote.
      */
     public static function normalize(string $path): string
     {
@@ -104,10 +100,9 @@ final class PathResolver
 
         if (preg_match('#^([A-Za-z]:)(.*)$#', $path, $matches) === 1) {
             $prefix = $matches[1] . DIRECTORY_SEPARATOR;
-            $path   = ltrim($matches[2], DIRECTORY_SEPARATOR);
+            $path   = $matches[2];
         } elseif (str_starts_with($path, DIRECTORY_SEPARATOR)) {
             $prefix = DIRECTORY_SEPARATOR;
-            $path   = ltrim($path, DIRECTORY_SEPARATOR);
         }
 
         $segments = [];
@@ -132,12 +127,14 @@ final class PathResolver
     /** Return whether {@see $path} is lexically within {@see $root}. */
     public static function isWithin(string $root, string $path): bool
     {
-        $root = rtrim(str_replace('\\', DIRECTORY_SEPARATOR, self::normalize($root)), DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR;
-        $path = str_replace('\\', DIRECTORY_SEPARATOR, self::normalize($path));
+        $root = rtrim(self::normalize($root), DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR;
+        $path = self::normalize($path);
 
         if (DIRECTORY_SEPARATOR === '\\') {
+            // @codeCoverageIgnoreStart
             $root = strtolower($root);
             $path = strtolower($path);
+            // @codeCoverageIgnoreEnd
         }
 
         return str_starts_with($path, $root);
