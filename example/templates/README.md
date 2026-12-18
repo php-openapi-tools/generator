@@ -1,11 +1,6 @@
-# [READONLY-SUBSPLIT] {{ package.name }}
+# {{ package.name }}
 
-![Continuous Integration](https://github.com/php-api-clients/{{ package.name }}/workflows/Continuous%20Integration/badge.svg)
-[![Latest Stable Version](https://poser.pugx.org/api-clients/{{ package.name }}/v/stable.png)](https://packagist.org/packages/api-clients/{{ package.name }})
-[![Total Downloads](https://poser.pugx.org/api-clients/{{ package.name }}/downloads.png)](https://packagist.org/packages/api-clients/{{ package.name }})
-[![License](https://poser.pugx.org/api-clients/{{ package.name }}/license.png)](https://packagist.org/packages/api-clients/{{ package.name }})
-
-Non-Blocking first {{ package.metadata.name }} client, this is a read only sub split, see [`github-root`](https://github.com/php-api-clients/github-root).
+Non-Blocking first {{ package.metadata.name }} client. This repository is a sub split of [`github-root`](https://github.com/php-api-clients/github-root), so send changes there.
 
 {{ package.metadata.description }}
 
@@ -19,6 +14,7 @@ Non-Blocking first {{ package.metadata.name }} client, this is a read only sub s
 {{ operation.summary }}
 
 Using the `call` method:
+
 ```php
 $client->call('{{ operation.matchMethod }} {{ operation.path }}'{% if operation.parameters|length > 0 %}, [
 {% for parameter in operation.parameters %}        '{{ parameter.targetName }}' => {% if parameter.type == 'string' %}'{% endif %}{{ parameter.example.raw }}{% if parameter.type == 'string' %}'{% endif %},
@@ -26,6 +22,7 @@ $client->call('{{ operation.matchMethod }} {{ operation.path }}'{% if operation.
 ```
 
 Operations method:
+
 ```php
 $client->operations()->{{ operation.groupCamel }}()->{{ operation.nameCamel }}(
 {% if operation.parameters|length > 0 %}{% for parameter in operation.parameters %}        {{ parameter.targetName }}: {% if parameter.type == 'string' %}'{% endif %}{{ parameter.example.raw }}{% if parameter.type == 'string' %}'{% endif %},

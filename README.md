@@ -29,19 +29,19 @@ vendor/bin/openapi-generator <configuration>
 | `StateManagement` | Loads and saves per-package generation state from JSON |
 | `PathResolver` | Resolves configuration-relative paths and normalizes output file locations |
 
-Generation is configured through [`openapi-tools/configuration`](https://github.com/php-openapi-tools/configuration). File generators implement [`openapi-tools/contract`](https://github.com/php-openapi-tools/contract) `FileGenerator` and are typically provided by packages such as [`generator-schema`](https://github.com/php-openapi-tools/generator-schema), [`generator-hydrator`](https://github.com/php-openapi-tools/generator-hydrator), and [`generator-templates`](https://github.com/php-openapi-tools/generator-templates).
+[`openapi-tools/configuration`](https://github.com/php-openapi-tools/configuration) describes what to generate. Every file generator is a [`FileGenerator`](https://github.com/php-openapi-tools/contract) from [`openapi-tools/contract`](https://github.com/php-openapi-tools/contract), and packages such as [`generator-schema`](https://github.com/php-openapi-tools/generator-schema), [`generator-hydrator`](https://github.com/php-openapi-tools/generator-hydrator), and [`generator-templates`](https://github.com/php-openapi-tools/generator-templates) ship the common ones.
 
 ## Usage
 
 ### CLI
 
-Pass a PHP or YAML configuration file. Paths in the configuration are resolved relative to the configuration file directory:
+Pass a PHP or YAML configuration file. The generator resolves paths in the configuration relative to the directory of that file:
 
 ```shell
 openapi-generator ./example/config.php
 ```
 
-PHP configurations must `return` a `Configuration` instance. YAML configurations are hydrated automatically:
+PHP configurations must `return` a [`Configuration`](https://github.com/php-openapi-tools/configuration) instance. The CLI hydrates YAML configurations into one automatically:
 
 ```shell
 openapi-generator ./config.yaml
@@ -118,16 +118,16 @@ For each `Package` in the configuration, `Generator`:
 2. Builds a [`Representation`](https://github.com/php-openapi-tools/representation) through [`Gatherer::gather()`](https://github.com/php-openapi-tools/gatherer).
 3. Resolves class names against the package namespace.
 4. Runs each configured `FileGenerator` and writes emitted `File` instances.
-5. Skips writes when file content is unchanged (based on stored hashes).
+5. Skips writing a file that still exists and whose stored hash matches the new content.
 6. Removes stale generated files that are no longer emitted but remain inside the package output directory.
-7. Tracks configured additional files (such as `composer.json`) by hash without overwriting them.
+7. Tracks the extra files listed in the configuration (such as `composer.json`) by hash without overwriting them.
 8. Persists updated state to the configured state file inside the package output directory.
 
 Generated PHP files with `File::DO_LOAD_ON_WRITE` are `include_once`'d during the run so later generators can depend on freshly written classes.
 
 ### State management
 
-Generation state is stored per package at `{destination.root}/{state.file}`. The state records:
+Each package keeps its generation state at `{destination.root}/{state.file}`. The state records:
 
 | Field | Purpose |
 | --- | --- |
@@ -135,18 +135,20 @@ Generation state is stored per package at `{destination.root}/{state.file}`. The
 | `generatedFiles` | Map of generated file paths to content hashes |
 | `additionalFiles` | Map of tracked non-generated files to content hashes |
 
-On the next run, unchanged generated files are not rewritten. Files removed from generator output are deleted when they still exist under the package destination. Additional files listed in `Package\State` are only tracked; their contents are never modified by the generator.
+On the next run, the generator leaves unchanged generated files alone. It deletes files that dropped out of the generator output when they still exist under the package destination. It tracks the extra files listed in [`Package\State`](https://github.com/php-openapi-tools/configuration) by hash and never modifies their contents.
 
 ## Contributing
 
-Please see [CONTRIBUTING](CONTRIBUTING.md) for details.
+Please see [`CONTRIBUTING.md`](CONTRIBUTING.md) for details.
 
 ## License
 
 The MIT License (MIT)
 
-Copyright (c) 2026 Cees-Jan Kiewiet
+Copyright © 2026 Cees-Jan Kiewiet
 
+<!-- vale proselint.CurlyQuotes = NO -->
+<!-- vale write-good = NO -->
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
 in the Software without restriction, including without limitation the rights
@@ -157,6 +159,7 @@ furnished to do so, subject to the following conditions:
 The above copyright notice and this permission notice shall be included in all
 copies or substantial portions of the Software.
 
+<!-- vale neighbor.AllCapsProse = NO -->
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
 FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
@@ -164,3 +167,6 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+<!-- vale neighbor.AllCapsProse = yes -->
+<!-- vale write-good = yes -->
+<!-- vale proselint.CurlyQuotes = yes -->

@@ -27,11 +27,9 @@ use function mkdir;
 use function realpath;
 use function str_contains;
 use function sys_get_temp_dir;
-use function uniqid;
+use function tempnam;
 use function unlink;
 use function usleep;
-
-use const DIRECTORY_SEPARATOR;
 
 /**
  * Orchestrates OpenAPI spec gathering, file generation, and incremental writes.
@@ -172,7 +170,11 @@ final class Generator
 
     private static function parseSpec(string $specYaml): OpenApi
     {
-        $tmpFile = sys_get_temp_dir() . DIRECTORY_SEPARATOR . uniqid() . '.yaml';
+        $tmpFile = tempnam(sys_get_temp_dir(), 'openapi-spec-');
+        if ($tmpFile === false) {
+            throw new RuntimeException('Could not create temporary spec file');
+        }
+
         try {
             if (file_put_contents($tmpFile, $specYaml) === false) {
                 throw new RuntimeException('Could not write temporary spec file: ' . $tmpFile);
